@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>World Cup Arcade Shootout</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #1a1a2e; color: white; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; }
+        #game-container { position: relative; width: 800px; height: 600px; }
+        canvas { background: linear-gradient(180deg, #16213e 0%, #0f3460 100%); border-radius: 12px; border: 4px solid #fff; box-shadow: 0 0 30px rgba(255,255,255,0.2); }
+        .ui-panel { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; background-color: rgba(0,0,0,0.85); z-content: 10; padding: 20px; box-sizing: border-box; border-radius: 12px;}
+        .button-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-top: 30px; }
+        button { background-color: #0f3460; color: white; border: 2px solid #e94560; padding: 15px 25px; font-size: 18px; cursor: pointer; border-radius: 8px; transition: 0.2s; }
+        button:hover { background-color: #e94560; transform: scale(1.05); }
+        .player-info { margin: 10px; padding: 10px; background: #2a2a4e; border-radius: 8px; width: 220px;}
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+        <!-- UI Panels (HTML overlays on the Canvas) -->
+        <div id="ui-overlay" class="ui-panel">
+            <h1 id="menu-title">WORLD CUP ARCADE</h1>
+            <p id="menu-instruction">Choose Your Nation</p>
+            <div id="options-grid" class="button-grid"></div>
+        </div>
+    </div>
+
+<script>
+/** 
+ * WORLD CUP GAME ENGINE
+ */
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const uiOverlay = document.getElementById('ui-overlay');
+const menuTitle = document.getElementById('menu-title');
+const menuInstruction = document.getElementById('menu-instruction');
+const optionsGrid = document.getElementById('options-grid');
+
+// 1. GAME DATA & DATABASE
+const STATE = { MENU_TEAM_SELECT: 0, MENU_PLAYER_SELECT: 1, MENU_OPPONENT_SELECT: 2, GAME_ACTIVE: 3 };
+let currentState = STATE.MENU_TEAM_SELECT;
+let userNation = null;
+let userPlayer = null;
+let opponentNation = null;
+
+// The Nation/Player Data (Ranges defined for generating stats)
+const WC_DATA = {
+    'Argentina 🇦🇷': [
+        { name: 'Lionel Messi', type: 'ACCURACY', powerRange: [70, 80], accRange: [90, 99], curveRange: [80, 95] },
+        { name: 'Angel Di Maria', type: 'BALANCED', powerRange: [75, 85], accRange: [75, 88], curveRange: [70, 90] },
+        { name: 'Julian Alvarez', type: 'POWER', powerRange: [85, 95], accRange: [70, 82], curveRange: [50, 70] },
+    ],
+    'Brazil 🇧🇷': [
+        { name: 'Neymar Jr', type: 'ACCURACY', powerRange: [70, 80], accRange: [88, 98], curveRange: [85, 99] },
+        { name: 'Vinicius Jr', type: 'POWER', powerRange: [88, 98], accRange: [65, 78], curveRange: [60, 80] },
+        { name: 'Rodrygo Goes', type: 'ACCURACY', powerRange: [75, 85], accRange: [80, 92], curveRange: [70, 85] },
+    ],
+    'France 🇫🇷': [
+        { name: 'Kylian Mbappe', type: 'POWER', powerRange: [92, 99], accRange: [70, 85], curveRange: [60, 85] },
+        { name: 'A. Griezmann', type: 'ACCURACY', powerRange: [70, 82], accRange: [88, 98], curveRange: [85, 95] },
+        { name: 'Ousmane Dembele', type: 'CURVE', powerRange: [75, 88], accRange: [65, 75], curveRange: [90, 99] },
+    ],
+    // ...Add Germany, Spain, Japan here with similar unique stats...
+    'Japan 🇯🇵': [
+        { name: 'Kaoru Mitoma', type: 'ACCURACY', powerRange: [70, 82], accRange: [85, 95], curveRange: [80, 90] },
+        { name: 'Takefusa Kubo', type: 'ACCURACY', powerRange: [70, 80], accRange: [85, 95], curveRange: [80, 95] },
+        { name: 'Wataru Endo', type: 'POWER', powerRange: [80, 92], accRange: [70, 82], curveRange: [50, 65] },
+    ],
+};
+
+// 2. HELPER FUNCTIONS
+// Helper to grab a random value between min and max (inclusive)
+const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+// Generates the unique instance of the player with randomized stats
+const generatePlayerInstance = (playerData) => {
+    return {
+        name: playerData.name,
+        type: playerData.type,
+        power: randomInt(playerData.powerRange[0], playerData.powerRange[1]),
+        accuracy: randomInt(playerData.accRange[0], playerData.accRange[1]),
+        curve: randomInt(playerData.curveRange[0], playerData.curveRange[1]),
+    }
+};
+
+// 3. UI/MENU MANAGEMENT FUNCTIONS
+const renderMenu = () => {
+    optionsGrid.innerHTML = ''; // Clear previous buttons
+    uiOverlay.style.display = 'flex'; // Ensure menu is visible
+
+    if (currentState === STATE.MENU_TEAM_SELECT) {
+        menuTitle.innerText = "WORLD CUP ARCADE";
+        menuInstruction.innerText = "Choose Your Nation";
+        Object.keys(WC_DATA).forEach(nation => createButton(nation, () => selectUserNation(nation)));
+
+    } else if (currentState === STATE.MENU_PLAYER_SELECT) {
+        menuTitle.innerText = `SELECT YOUR KICKER: ${userNation}`;
+        menuInstruction.innerText = "Every player is unique. Choose one.";
+        WC_DATA[userNation].forEach(playerData => {
+            const player = generatePlayerInstance(playerData); // Randomize stats NOW
+            const btn = createPlayerButton(player, () => selectUserPlayer(player));
+            optionsGrid.appendChild(btn);
+        });
+
+    } else if (currentState === STATE.MENU_OPPONENT_SELECT) {
+        menuTitle.innerText = `SELECT OPPONENT`;
+        menuInstruction.innerText = "Who are you playing against?";
+        const remainingNations = Object.keys(WC_DATA).filter(nation => nation !== userNation);
+        remainingNations.forEach(nation => createButton(nation, () => selectOpponentNation(nation)));
+    }
+};
+
+// Simplified button creators
+const createButton = (text, onClick) => {
+    const btn = document.createElement('button');
+    btn.innerText = text;
+    btn.onclick = onClick;
+    optionsGrid.appendChild(btn);
+};
+
+const createPlayerButton = (player, onClick) => {
+    const playerPanel = document.createElement('div');
+    playerPanel.className = 'player-info';
+    playerPanel.innerHTML = `<h3>${player.name}</h3><p style="font-size:12px; color:#e94560;">${player.type}</p><p>POW: ${player.power}</p><p>ACC: ${player.accuracy}</p><p>CUR: ${player.curve}</p>`;
+    
+    const btn = document.createElement('button');
+    btn.innerText = `Select ${player.name}`;
+    btn.onclick = onClick;
+    playerPanel.appendChild(btn);
+    return playerPanel;
+};
+
+// Menu Transition Functions
+const selectUserNation = (nation) => { userNation = nation; currentState = STATE.MENU_PLAYER_SELECT; renderMenu(); };
+const selectUserPlayer = (player) => { userPlayer = player; currentState = STATE.MENU_OPPONENT_SELECT; renderMenu(); };
+const selectOpponentNation = (nation) => { opponentNation = nation; currentState = STATE.GAME_ACTIVE; initGameLoop(); };
+
+const resetToMenu = () => { uiOverlay.style.display = 'flex'; currentState = STATE.MENU_TEAM_SELECT; cancelAnimationFrame(gameAnimationFrame); renderMenu(); };
+
+// 4. GAME PLAY / CANVAS MECHANICS (Simplifed for core physics test)
+let gameAnimationFrame;
+let goalieX = canvas.width / 2;
+let goalieDir = 1;
+let score = 0;
+
+// Draw background, goalie, and basic UI (e.g., player names, score)
+const drawCanvasScene = () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Dynamic UI data
+    ctx.fillStyle = "white"; ctx.font = "20px Arial"; ctx.fillText(`${userNation} (${userPlayer.name}) vs ${opponentNation}`, 20, 30);
+    ctx.font = "30px Arial"; ctx.fillText(`SCORE: ${score}`, 660, 40);
+
+    // The pitch/goal
+    ctx.fillStyle = "#2a7e43"; ctx.fillRect(150, 50, 500, 200); // Goal box
+    ctx.lineWidth = 6; ctx.strokeStyle = "white"; ctx.strokeRect(200, 50, 400, 200); // Goalposts
+
+    // The sliding goalie
+    ctx.fillStyle = "#e94560"; ctx.fillRect(goalieX - 25, 60, 50, 80); // Goalie body
+    ctx.fillStyle = "#fff"; ctx.fillRect(goalieX - 10, 70, 20, 20); // Goalie face
+};
+
+const gameLoop = () => {
+    if (currentState !== STATE.GAME_ACTIVE) return;
+    
+    // Clear and Redraw background/UI
+    drawCanvasScene();
+
+    // Update Goalie position
+    goalieX += goalieDir * 6; // Fixed goalie speed
+    if (goalieX > 560 || goalieX < 240) goalieDir *= -1; // Boundary checks inside goal
+
+    gameAnimationFrame = requestAnimationFrame(gameLoop);
+};
+
+// Canvas Click Handler (The Core Action)
+canvas.addEventListener('click', (e) => {
+    if (currentState !== STATE.GAME_ACTIVE) return;
+
+    // Use Player Power and Accuracy stats for the shootout
+    const shotPower = userPlayer.power / 10;
+    const shotSpread = (100 - userPlayer.accuracy) / 100; // Accuracy reduces deviation
+
+    const rect = canvas.getBoundingClientRect();
+    const clickX = e.clientX - rect.left;
+    const clickY = e.clientY - rect.top;
+
+    // If click is in the goal area
+    if (clickY < 250 && clickX > 200 && clickX < 600) {
+        const goalieCollision = Math.abs(goalieX - clickX);
+        if (goalieCollision < 60) {
+             alert(`SAVED! (Goalie Reacted to ${userPlayer.name}'s Shot)`);
+        } else {
+            alert(`GOAL! (Score: ${++score})`);
+        }
+    }
+});
+
+// START THE GAME ENGINE
+const initGameLoop = () => {
+    uiOverlay.style.display = 'none'; // Hide menu overlay
+    goalieX = canvas.width / 2; score = 0; // Reset game state
+    gameLoop();
+};
+
+renderMenu(); // Load the starting menu
+
+</script>
+</body>
+</html>
